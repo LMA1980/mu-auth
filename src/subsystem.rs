@@ -585,6 +585,27 @@ fn fid(raw: &str) -> FolioId {
     FolioId::new(raw).expect("canonical folio ID must be valid")
 }
 
+/// Cross-cutting policy granting unredacted diagnostic paths, hosts, IPs, and URIs across all subsystems.
+pub const POLICY_SYSTEM_UNREDACTED_READ: &str = "system:unredacted.read";
+
+/// Policy granting unredacted CI stage logs, workspace paths, and node endpoints.
+pub const POLICY_CI_UNREDACTED_READ: &str = "ci:unredacted.read";
+
+/// Policy granting unredacted CD pipeline target hosts, paths, and URIs.
+pub const POLICY_CD_UNREDACTED_READ: &str = "cd:unredacted.read";
+
+/// Policy granting unredacted A/B deployment slot hosts, paths, and gate logs.
+pub const POLICY_AB_UNREDACTED_READ: &str = "ab:unredacted.read";
+
+/// Policy granting unredacted package registry bundle paths, URIs, and peer endpoints.
+pub const POLICY_REG_UNREDACTED_READ: &str = "reg:unredacted.read";
+
+/// Policy granting unredacted observability logs, traces, paths, hosts, and IPs.
+pub const POLICY_OBS_UNREDACTED_READ: &str = "obs:unredacted.read";
+
+/// Policy granting unredacted Model-Runner host endpoints, paths, and WireGuard peers.
+pub const POLICY_MR_UNREDACTED_READ: &str = "mr:unredacted.read";
+
 /// Canonical manifest for [`SubsystemId::System`].
 #[must_use]
 pub fn canonical_system_manifest() -> SubsystemSecurityManifest {
@@ -601,6 +622,11 @@ pub fn canonical_system_manifest() -> SubsystemSecurityManifest {
                 "system:dashboard.read",
                 s,
                 "Read system overview summary metrics",
+            ),
+            p(
+                POLICY_SYSTEM_UNREDACTED_READ,
+                s,
+                "Read unredacted diagnostic paths, hosts, IPs, and URIs across subsystems",
             ),
         ],
         folios: vec![
@@ -620,6 +646,15 @@ pub fn canonical_system_manifest() -> SubsystemSecurityManifest {
                 "Read sanitized system overview dashboard summary",
                 BTreeSet::from([fid("folio:system:status")]),
                 BTreeSet::from([pid("system:dashboard.read")]),
+            )
+            .expect("canonical folio"),
+            PolicyFolio::subsystem(
+                fid("folio:system:unredacted"),
+                s,
+                "System Unredacted Read",
+                "Read unredacted diagnostic paths, hosts, IPs, and URIs across subsystems",
+                BTreeSet::new(),
+                BTreeSet::from([pid(POLICY_SYSTEM_UNREDACTED_READ)]),
             )
             .expect("canonical folio"),
         ],
@@ -680,6 +715,11 @@ pub fn canonical_ci_manifest() -> SubsystemSecurityManifest {
                 s,
                 "Execute CI HA failover or leader maintenance transitions",
             ),
+            p(
+                POLICY_CI_UNREDACTED_READ,
+                s,
+                "Read unredacted CI stage logs, workspace paths, and node endpoints",
+            ),
         ],
         folios: vec![
             PolicyFolio::subsystem(
@@ -720,6 +760,15 @@ pub fn canonical_ci_manifest() -> SubsystemSecurityManifest {
                 ]),
             )
             .expect("canonical folio"),
+            PolicyFolio::subsystem(
+                fid("folio:ci:unredacted"),
+                s,
+                "CI Unredacted Read",
+                "Read unredacted CI stage logs, workspace paths, and node endpoints",
+                BTreeSet::new(),
+                BTreeSet::from([pid(POLICY_CI_UNREDACTED_READ)]),
+            )
+            .expect("canonical folio"),
         ],
     }
 }
@@ -741,16 +790,32 @@ pub fn canonical_cd_manifest() -> SubsystemSecurityManifest {
                 s,
                 "Read ecosystem-agnostic CD step statuses and logs",
             ),
+            p(
+                POLICY_CD_UNREDACTED_READ,
+                s,
+                "Read unredacted CD pipeline target hosts, paths, and URIs",
+            ),
         ],
-        folios: vec![PolicyFolio::subsystem(
-            fid("folio:cd:read"),
-            s,
-            "CD Read",
-            "Read ecosystem-agnostic continuous delivery runs and step outcomes",
-            BTreeSet::new(),
-            BTreeSet::from([pid("cd:runs.read"), pid("cd:steps.read")]),
-        )
-        .expect("canonical folio")],
+        folios: vec![
+            PolicyFolio::subsystem(
+                fid("folio:cd:read"),
+                s,
+                "CD Read",
+                "Read ecosystem-agnostic continuous delivery runs and step outcomes",
+                BTreeSet::new(),
+                BTreeSet::from([pid("cd:runs.read"), pid("cd:steps.read")]),
+            )
+            .expect("canonical folio"),
+            PolicyFolio::subsystem(
+                fid("folio:cd:unredacted"),
+                s,
+                "CD Unredacted Read",
+                "Read unredacted CD pipeline target hosts, paths, and URIs",
+                BTreeSet::new(),
+                BTreeSet::from([pid(POLICY_CD_UNREDACTED_READ)]),
+            )
+            .expect("canonical folio"),
+        ],
     }
 }
 
@@ -775,6 +840,11 @@ pub fn canonical_ab_deploy_manifest() -> SubsystemSecurityManifest {
                 "ab:rollback",
                 s,
                 "Trigger emergency rollback to previous healthy A/B snapshot",
+            ),
+            p(
+                POLICY_AB_UNREDACTED_READ,
+                s,
+                "Read unredacted A/B deployment slot hosts, paths, and gate logs",
             ),
         ],
         folios: vec![
@@ -803,6 +873,15 @@ pub fn canonical_ab_deploy_manifest() -> SubsystemSecurityManifest {
                 "Inspect A/B slots, gate logs, and perform emergency rollback",
                 BTreeSet::from([fid("folio:ab:gate-logs")]),
                 BTreeSet::from([pid("ab:rollback")]),
+            )
+            .expect("canonical folio"),
+            PolicyFolio::subsystem(
+                fid("folio:ab:unredacted"),
+                s,
+                "A/B Deploy Unredacted Read",
+                "Read unredacted A/B deployment slot hosts, paths, and gate logs",
+                BTreeSet::new(),
+                BTreeSet::from([pid(POLICY_AB_UNREDACTED_READ)]),
             )
             .expect("canonical folio"),
         ],
@@ -846,6 +925,11 @@ pub fn canonical_repository_manifest() -> SubsystemSecurityManifest {
                 s,
                 "Mark or clear taints on compromised release digests",
             ),
+            p(
+                POLICY_REG_UNREDACTED_READ,
+                s,
+                "Read unredacted registry bundle paths, URIs, and mirror endpoints",
+            ),
         ],
         folios: vec![
             PolicyFolio::subsystem(
@@ -869,6 +953,15 @@ pub fn canonical_repository_manifest() -> SubsystemSecurityManifest {
                 "Read registry artifacts and manage release bundles or digest taints",
                 BTreeSet::from([fid("folio:reg:read")]),
                 BTreeSet::from([pid("reg:bundles.write"), pid("reg:taints.write")]),
+            )
+            .expect("canonical folio"),
+            PolicyFolio::subsystem(
+                fid("folio:reg:unredacted"),
+                s,
+                "Repository Unredacted Read",
+                "Read unredacted registry bundle paths, URIs, and mirror endpoints",
+                BTreeSet::new(),
+                BTreeSet::from([pid(POLICY_REG_UNREDACTED_READ)]),
             )
             .expect("canonical folio"),
         ],
@@ -922,6 +1015,11 @@ pub fn canonical_observability_manifest() -> SubsystemSecurityManifest {
                 s,
                 "Administer OTLP ingress credentials and routing",
             ),
+            p(
+                POLICY_OBS_UNREDACTED_READ,
+                s,
+                "Read unredacted observability logs, traces, paths, hosts, and IPs",
+            ),
         ],
         folios: vec![
             PolicyFolio::subsystem(
@@ -958,6 +1056,15 @@ pub fn canonical_observability_manifest() -> SubsystemSecurityManifest {
                 BTreeSet::from([pid("obs:ingress.write")]),
             )
             .expect("canonical folio"),
+            PolicyFolio::subsystem(
+                fid("folio:obs:unredacted"),
+                s,
+                "Observability Unredacted Read",
+                "Read unredacted observability logs, traces, paths, hosts, and IPs",
+                BTreeSet::new(),
+                BTreeSet::from([pid(POLICY_OBS_UNREDACTED_READ)]),
+            )
+            .expect("canonical folio"),
         ],
     }
 }
@@ -985,6 +1092,11 @@ pub fn canonical_model_runner_manifest() -> SubsystemSecurityManifest {
                 s,
                 "Read sanitized WireGuard peer connection configuration",
             ),
+            p(
+                POLICY_MR_UNREDACTED_READ,
+                s,
+                "Read unredacted Model-Runner host endpoints, paths, and WireGuard peers",
+            ),
         ],
         folios: vec![
             PolicyFolio::subsystem(
@@ -1003,6 +1115,15 @@ pub fn canonical_model_runner_manifest() -> SubsystemSecurityManifest {
                 "Read Model-Runner status plus OpenAI API and WireGuard connection details",
                 BTreeSet::from([fid("folio:mr:read")]),
                 BTreeSet::from([pid("mr:openai_api.read"), pid("mr:wireguard_vpn.read")]),
+            )
+            .expect("canonical folio"),
+            PolicyFolio::subsystem(
+                fid("folio:mr:unredacted"),
+                s,
+                "Model-Runner Unredacted Read",
+                "Read unredacted Model-Runner host endpoints, paths, and WireGuard peers",
+                BTreeSet::new(),
+                BTreeSet::from([pid(POLICY_MR_UNREDACTED_READ)]),
             )
             .expect("canonical folio"),
         ],
@@ -1123,17 +1244,24 @@ pub fn canonical_manifests() -> [SubsystemSecurityManifest; 8] {
     ]
 }
 
-/// Returns the 8 top-level canonical subsystem folios bound to `super-operator`.
+/// Returns the 15 top-level canonical subsystem folios (including all 7 `*:unredacted` folios) bound to `super-operator`.
 #[must_use]
-pub fn canonical_super_operator_folios() -> [FolioId; 8] {
+pub fn canonical_super_operator_folios() -> [FolioId; 15] {
     [
         FolioId::new("folio:system:dashboard").expect("canonical folio id"),
+        FolioId::new("folio:system:unredacted").expect("canonical folio id"),
         FolioId::new("folio:ci:operate").expect("canonical folio id"),
+        FolioId::new("folio:ci:unredacted").expect("canonical folio id"),
         FolioId::new("folio:cd:read").expect("canonical folio id"),
+        FolioId::new("folio:cd:unredacted").expect("canonical folio id"),
         FolioId::new("folio:ab:operate").expect("canonical folio id"),
+        FolioId::new("folio:ab:unredacted").expect("canonical folio id"),
         FolioId::new("folio:reg:operate").expect("canonical folio id"),
+        FolioId::new("folio:reg:unredacted").expect("canonical folio id"),
         FolioId::new("folio:obs:ingress-admin").expect("canonical folio id"),
+        FolioId::new("folio:obs:unredacted").expect("canonical folio id"),
         FolioId::new("folio:mr:connect").expect("canonical folio id"),
+        FolioId::new("folio:mr:unredacted").expect("canonical folio id"),
         FolioId::new("folio:platform:admin").expect("canonical folio id"),
     ]
 }
@@ -1159,6 +1287,31 @@ mod tests {
         assert!(all_policy_ids.contains(&"cd:runs.read"));
         assert!(all_policy_ids.contains(&"platform:maintenance.write"));
         assert!(all_policy_ids.contains(&"mr:wireguard_vpn.read"));
+
+        for policy in [
+            POLICY_SYSTEM_UNREDACTED_READ,
+            POLICY_CI_UNREDACTED_READ,
+            POLICY_CD_UNREDACTED_READ,
+            POLICY_AB_UNREDACTED_READ,
+            POLICY_REG_UNREDACTED_READ,
+            POLICY_OBS_UNREDACTED_READ,
+            POLICY_MR_UNREDACTED_READ,
+        ] {
+            assert!(all_policy_ids.contains(&policy));
+        }
+
+        let super_folios = BTreeSet::from(canonical_super_operator_folios());
+        for expected_folio in [
+            "folio:system:unredacted",
+            "folio:ci:unredacted",
+            "folio:cd:unredacted",
+            "folio:ab:unredacted",
+            "folio:reg:unredacted",
+            "folio:obs:unredacted",
+            "folio:mr:unredacted",
+        ] {
+            assert!(super_folios.contains(&FolioId::new(expected_folio).unwrap()));
+        }
     }
 
     #[test]

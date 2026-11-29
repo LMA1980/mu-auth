@@ -3,12 +3,16 @@
 use std::collections::BTreeSet;
 
 use mu_auth::{
-    canonical_manifests, canonical_super_operator_folios, evaluate_session, AuthAuthority,
-    FolioCatalog, FolioError, FolioId, FolioOrigin, MaintenanceOverride, PolicyFolio, PolicyId,
-    Principal, RoleActivation, RoleCatalog, RoleFolioIndex, RoleId, RoleLeases, RoleSpec,
+    canonical_manifests, canonical_super_operator_folios, evaluate_session, has_unredacted_read,
+    AuthAuthority, FolioCatalog, FolioError, FolioId, FolioOrigin, MaintenanceOverride,
+    PolicyFolio, PolicyId, Principal, RoleActivation, RoleCatalog, RoleFolioIndex, RoleId,
+    RoleLeases, RoleSpec, SessionIntrospectionResponse, SessionInvalidationEvent,
     StepUpRequirement, SubsystemId, SubsystemStatus, HOST_TIMED_ROLE_CEILING_SECS,
-    SUPER_OPERATOR_HARD_TTL_SECS, SUPER_OPERATOR_IDLE_TTL_SECS, SUPER_OPERATOR_MAX_RENEWALS,
-    SUPER_OPERATOR_RENEW_EXTEND_SECS, SUPER_OPERATOR_RENEW_WINDOW_SECS, SUPER_OPERATOR_ROLE_ID,
+    POLICY_AB_UNREDACTED_READ, POLICY_CD_UNREDACTED_READ, POLICY_CI_UNREDACTED_READ,
+    POLICY_MR_UNREDACTED_READ, POLICY_OBS_UNREDACTED_READ, POLICY_REG_UNREDACTED_READ,
+    POLICY_SYSTEM_UNREDACTED_READ, SUPER_OPERATOR_HARD_TTL_SECS, SUPER_OPERATOR_IDLE_TTL_SECS,
+    SUPER_OPERATOR_MAX_RENEWALS, SUPER_OPERATOR_RENEW_EXTEND_SECS,
+    SUPER_OPERATOR_RENEW_WINDOW_SECS, SUPER_OPERATOR_ROLE_ID,
 };
 
 fn rid(raw: &str) -> RoleId {
@@ -399,7 +403,7 @@ fn super_operator_grants_all_subsystems_enforces_idle_and_allows_single_last_2m_
         .iter()
         .flat_map(|m| m.policies.iter().map(|p| p.id.clone()))
         .collect();
-    assert_eq!(expected_policies.len(), 47);
+    assert_eq!(expected_policies.len(), 54);
 
     let mut auth = baseline_authority();
     let super_spec = RoleSpec::super_operator();
@@ -489,7 +493,7 @@ fn super_operator_grants_all_subsystems_enforces_idle_and_allows_single_last_2m_
         .activate_timed(&auth.role_catalog, &principal, &rid("ci-temp"), 0, true)
         .unwrap();
 
-    // All 47 policies across all 8 subsystems are active immediately upon activation.
+    // All 54 policies across all 8 subsystems are active immediately upon activation.
     let eval_initial = auth.evaluate_session(&principal, &leases, 1_000).unwrap();
     let granted_initial: BTreeSet<PolicyId> = eval_initial.policies.iter().cloned().collect();
     assert_eq!(granted_initial, expected_policies);
@@ -587,4 +591,55 @@ fn super_operator_grants_all_subsystems_enforces_idle_and_allows_single_last_2m_
         .evaluate_session(&principal, &leases, 1_070_000)
         .unwrap();
     assert!(!eval_idle_expired.has_role_str(SUPER_OPERATOR_ROLE_ID));
+}
+
+#[test]
+fn unredacted_read_policies_and_introspection_contract() {
+    let catalog = FolioCatalog::with_canonical_manifests();
+    let unredacted_policies = [
+        (POLICY_SYSTEM_UNREDACTED_READ, "folio:system:unredacted"),
+        (POLICY_CI_UNREDACTED_READ, "folio:ci:unredacted"),
+        (POLICY_CD_UNREDACTED_READ, "folio:cd:unredacted"),
+        (POLICY_AB_UNREDACTED_READ, "folio:ab:unredacted"),
+        (POLICY_REG_UNREDACTED_READ, "folio:reg:unredacted"),
+        (POLICY_OBS_UNREDACTED_READ, "folio:obs:unredacted"),
+        (POLICY_MR_UNREDACTED_READ, "folio:mr:unredacted"),
+    ];
+
+    for (policy, folio) in unredacted_policies {
+        let resolved = catalog.resolve_folio(&fid(folio)).unwrap();
+        assert!(resolved.has_unredacted_read(policy));
+        assert_eq!(resolved.len(), 1);
+    }
+
+    let baseline = catalog.resolve_folio(&fid("folio:ci:read")).unwrap();
+    for (policy, _) in unredacted_policies {
+        assert!(!baseline.has_unredacted_read(policy));
+    }
+
+    let mut policies = BTreeSet::from([POLICY_MR_UNREDACTED_READ.to_string()]);
+    assert!(has_unredacted_read(&policies, POLICY_MR_UNREDACTED_READ));
+    assert!(!has_unredacted_read(&policies, POLICY_CD_UNREDACTED_READ));
+    policies.insert(POLICY_SYSTEM_UNREDACTED_READ.to_string());
+    assert!(has_unredacted_read(&policies, POLICY_CD_UNREDACTED_READ));
+
+    let dto = SessionIntrospectionResponse {
+        principal: "LMA1980".into(),
+        active_roles: BTreeSet::from(["viewer".into()]),
+        active_policies: BTreeSet::from([POLICY_REG_UNREDACTED_READ.into()]),
+        issued_at_ms: 10_000,
+        expires_at_ms: Some(20_000),
+        revoked: false,
+    };
+    assert!(dto.has_unredacted_read(POLICY_REG_UNREDACTED_READ));
+    assert!(dto.has_unredacted_read_at(POLICY_REG_UNREDACTED_READ, 19_999));
+    assert!(!dto.has_unredacted_read_at(POLICY_REG_UNREDACTED_READ, 20_000));
+
+    let event = SessionInvalidationEvent {
+        login: "LMA1980".into(),
+        reason: "revoked".into(),
+        effective_at_ms: 15_000,
+    };
+    assert_eq!(event.login, "LMA1980");
+    assert_eq!(event.effective_at_ms, 15_000);
 }

@@ -11,7 +11,7 @@ use crate::role::{
     RoleActivation, RoleCatalog, RoleFolioIndex, RoleId, RoleSpec, StepUpRequirement,
     HOST_TIMED_ROLE_CEILING_SECS,
 };
-use crate::subsystem::{FolioId, SubsystemId};
+use crate::subsystem::{FolioId, SubsystemId, POLICY_SYSTEM_UNREDACTED_READ};
 
 /// Authenticated or anonymous caller identity supplied to policy evaluation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -745,6 +745,78 @@ impl AuthAuthority {
     }
 }
 
+/// Returns `true` when `policies` contains `system:unredacted.read` or the given `subsystem_policy`.
+#[must_use]
+pub fn has_unredacted_read(policies: &BTreeSet<String>, subsystem_policy: &str) -> bool {
+    policies.contains(POLICY_SYSTEM_UNREDACTED_READ)
+        || (!subsystem_policy.is_empty() && policies.contains(subsystem_policy))
+}
+
+/// Framework-agnostic wire DTO returned by backend-to-backend mTLS session introspection endpoints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionIntrospectionResponse {
+    /// Authenticated GitHub login or service principal identifier.
+    pub principal: String,
+    /// Active role identifiers contributing grants at introspection time.
+    #[serde(default)]
+    pub active_roles: BTreeSet<String>,
+    /// Effective positive policy identifiers granted to the session.
+    #[serde(default)]
+    pub active_policies: BTreeSet<String>,
+    /// Session issuance timestamp (`epoch_ms`).
+    pub issued_at_ms: u64,
+    /// Optional expiration deadline (`epoch_ms`), after which evaluation fails closed.
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
+    /// Explicit revocation flag (`true` fails closed across all authorization checks).
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+impl SessionIntrospectionResponse {
+    /// Returns `true` when the introspected session has a non-empty principal, is not revoked,
+    /// and has not reached `expires_at_ms` (`now_ms < exp`).
+    #[must_use]
+    pub fn is_valid_at(&self, now_ms: u64) -> bool {
+        !self.revoked
+            && !self.principal.trim().is_empty()
+            && self.expires_at_ms.is_none_or(|exp| now_ms < exp)
+    }
+
+    /// Returns `true` when the session is valid at `now_ms` and grants `policy` (fail-closed).
+    #[must_use]
+    pub fn has_policy_at(&self, policy: &str, now_ms: u64) -> bool {
+        self.is_valid_at(now_ms) && self.active_policies.contains(policy)
+    }
+
+    /// Returns `true` when the session is non-revoked, has a non-empty principal, and grants
+    /// `system:unredacted.read` or `subsystem_policy`.
+    #[must_use]
+    pub fn has_unredacted_read(&self, subsystem_policy: &str) -> bool {
+        !self.revoked
+            && !self.principal.trim().is_empty()
+            && has_unredacted_read(&self.active_policies, subsystem_policy)
+    }
+
+    /// Returns `true` when the session is valid at `now_ms` and grants
+    /// `system:unredacted.read` or `subsystem_policy` (fail-closed).
+    #[must_use]
+    pub fn has_unredacted_read_at(&self, subsystem_policy: &str, now_ms: u64) -> bool {
+        self.is_valid_at(now_ms) && has_unredacted_read(&self.active_policies, subsystem_policy)
+    }
+}
+
+/// Server-Sent Event (SSE) DTO broadcast when a user's session or elevated lease is invalidated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInvalidationEvent {
+    /// GitHub login of the affected principal.
+    pub login: String,
+    /// Generic, privacy-safe invalidation reason (for example `"revoked"` or `"lease_expired"`).
+    pub reason: String,
+    /// Timestamp (`epoch_ms`) when the invalidation takes effect.
+    pub effective_at_ms: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -895,5 +967,95 @@ mod tests {
         assert!(!disabled_eval.has_policy_str("ci:queue.read"));
         assert!(disabled_eval.has_policy_str("platform:roles.write"));
         assert!(disabled_eval.has_policy_str("system:status.read"));
+    }
+
+    #[test]
+    fn session_introspection_fail_closed_revocation_expiry_and_cbor_roundtrip() {
+        use crate::subsystem::{POLICY_CI_UNREDACTED_READ, POLICY_OBS_UNREDACTED_READ};
+
+        let response = SessionIntrospectionResponse {
+            principal: "operator".into(),
+            active_roles: BTreeSet::from(["member".into(), "super-operator".into()]),
+            active_policies: BTreeSet::from([
+                "obs:logs.read".into(),
+                POLICY_OBS_UNREDACTED_READ.into(),
+            ]),
+            issued_at_ms: 1_000,
+            expires_at_ms: Some(10_000),
+            revoked: false,
+        };
+
+        let cbor = serde_cbor_2::to_vec(&response).expect("serialize cbor");
+        let decoded: SessionIntrospectionResponse =
+            serde_cbor_2::from_slice(&cbor).expect("deserialize cbor");
+        assert_eq!(decoded, response);
+
+        assert!(decoded.is_valid_at(9_999));
+        assert!(!decoded.is_valid_at(10_000));
+        assert!(decoded.has_policy_at("obs:logs.read", 9_999));
+        assert!(!decoded.has_policy_at("obs:logs.read", 10_000));
+        assert!(!decoded.has_policy_at("ci:jobs.read", 9_999));
+        assert!(decoded.has_unredacted_read(POLICY_OBS_UNREDACTED_READ));
+        assert!(decoded.has_unredacted_read_at(POLICY_OBS_UNREDACTED_READ, 9_999));
+        assert!(!decoded.has_unredacted_read_at(POLICY_OBS_UNREDACTED_READ, 10_000));
+        assert!(!decoded.has_unredacted_read(POLICY_CI_UNREDACTED_READ));
+
+        let revoked = SessionIntrospectionResponse {
+            revoked: true,
+            ..response.clone()
+        };
+        assert!(!revoked.is_valid_at(5_000));
+        assert!(!revoked.has_policy_at("obs:logs.read", 5_000));
+        assert!(!revoked.has_unredacted_read(POLICY_OBS_UNREDACTED_READ));
+        assert!(!revoked.has_unredacted_read_at(POLICY_OBS_UNREDACTED_READ, 5_000));
+
+        let blank_principal = SessionIntrospectionResponse {
+            principal: "   ".into(),
+            ..response.clone()
+        };
+        assert!(!blank_principal.is_valid_at(5_000));
+        assert!(!blank_principal.has_unredacted_read(POLICY_OBS_UNREDACTED_READ));
+
+        let system_unredacted = SessionIntrospectionResponse {
+            active_policies: BTreeSet::from([POLICY_SYSTEM_UNREDACTED_READ.into()]),
+            expires_at_ms: None,
+            ..response
+        };
+        assert!(system_unredacted.is_valid_at(500_000));
+        assert!(system_unredacted.has_unredacted_read_at(POLICY_CI_UNREDACTED_READ, 500_000));
+        assert!(system_unredacted.has_unredacted_read_at(POLICY_OBS_UNREDACTED_READ, 500_000));
+
+        let event = SessionInvalidationEvent {
+            login: "operator".into(),
+            reason: "lease_expired".into(),
+            effective_at_ms: 10_000,
+        };
+        let event_cbor = serde_cbor_2::to_vec(&event).expect("serialize event");
+        let event_decoded: SessionInvalidationEvent =
+            serde_cbor_2::from_slice(&event_cbor).expect("deserialize event");
+        assert_eq!(event_decoded, event);
+    }
+
+    #[cfg(feature = "github-oauth")]
+    #[test]
+    fn session_introspection_and_invalidation_json_serde_defaults() {
+        let minimal_json = r#"{"principal":"operator","issued_at_ms":1000}"#;
+        let parsed: SessionIntrospectionResponse =
+            serde_json::from_str(minimal_json).expect("parse minimal introspection json");
+        assert!(parsed.active_roles.is_empty());
+        assert!(parsed.active_policies.is_empty());
+        assert_eq!(parsed.expires_at_ms, None);
+        assert!(!parsed.revoked);
+        assert!(parsed.is_valid_at(2_000));
+
+        let event = SessionInvalidationEvent {
+            login: "operator".into(),
+            reason: "revoked".into(),
+            effective_at_ms: 2_500,
+        };
+        let json = serde_json::to_string(&event).expect("serialize event json");
+        let decoded: SessionInvalidationEvent =
+            serde_json::from_str(&json).expect("deserialize event json");
+        assert_eq!(decoded, event);
     }
 }

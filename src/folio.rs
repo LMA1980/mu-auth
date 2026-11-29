@@ -10,7 +10,7 @@ use crate::error::FolioError;
 use crate::role::validate_display_name;
 use crate::subsystem::{
     canonical_manifests, FolioId, FolioOrigin, Policy, PolicyFolio, PolicyId, SubsystemId,
-    SubsystemSecurityManifest,
+    SubsystemSecurityManifest, POLICY_SYSTEM_UNREDACTED_READ,
 };
 
 /// Additive-only set of granted [`PolicyId`] tokens (zero `Deny` rules).
@@ -48,6 +48,13 @@ impl PolicySet {
     #[must_use]
     pub fn contains_str(&self, policy_str: &str) -> bool {
         self.policies.iter().any(|p| p.as_str() == policy_str)
+    }
+
+    /// Returns `true` if `system:unredacted.read` or `subsystem_policy` is granted.
+    #[must_use]
+    pub fn has_unredacted_read(&self, subsystem_policy: &str) -> bool {
+        self.contains_str(POLICY_SYSTEM_UNREDACTED_READ)
+            || (!subsystem_policy.is_empty() && self.contains_str(subsystem_policy))
     }
 
     /// Returns `true` if any policy belonging to `subsystem` is granted.
@@ -475,5 +482,75 @@ mod tests {
             .resolve_folio(&fid("folio:op:cycle-b"))
             .expect("state intact")
             .contains(&pid("system:status.read")));
+    }
+
+    #[test]
+    fn unredacted_read_folios_excluded_from_baseline_and_granted_to_super_operator() {
+        use crate::subsystem::{
+            canonical_super_operator_folios, POLICY_AB_UNREDACTED_READ, POLICY_CD_UNREDACTED_READ,
+            POLICY_CI_UNREDACTED_READ, POLICY_MR_UNREDACTED_READ, POLICY_OBS_UNREDACTED_READ,
+            POLICY_REG_UNREDACTED_READ,
+        };
+
+        let catalog = FolioCatalog::with_canonical_manifests();
+        let all_unredacted = [
+            POLICY_SYSTEM_UNREDACTED_READ,
+            POLICY_CI_UNREDACTED_READ,
+            POLICY_CD_UNREDACTED_READ,
+            POLICY_AB_UNREDACTED_READ,
+            POLICY_REG_UNREDACTED_READ,
+            POLICY_OBS_UNREDACTED_READ,
+            POLICY_MR_UNREDACTED_READ,
+        ];
+
+        for baseline_folio in [
+            "folio:system:status",
+            "folio:system:dashboard",
+            "folio:ci:anon-queue",
+            "folio:ci:read",
+            "folio:cd:read",
+            "folio:ab:read",
+            "folio:ab:gate-logs",
+            "folio:reg:read",
+            "folio:obs:logs",
+            "folio:obs:read",
+            "folio:mr:read",
+            "folio:mr:connect",
+            "folio:platform:read",
+        ] {
+            let resolved = catalog
+                .resolve_folio(&fid(baseline_folio))
+                .expect("baseline folio must resolve");
+            for policy in all_unredacted {
+                assert!(
+                    !resolved.contains_str(policy),
+                    "baseline folio {baseline_folio} must not grant {policy}"
+                );
+            }
+            assert!(!resolved.has_unredacted_read(POLICY_CI_UNREDACTED_READ));
+        }
+
+        let super_folios = canonical_super_operator_folios();
+        let super_set = catalog
+            .resolve_folios(super_folios.iter())
+            .expect("super-operator folios must resolve");
+        for policy in all_unredacted {
+            assert!(super_set.contains_str(policy));
+            assert!(super_set.has_unredacted_read(policy));
+        }
+
+        let obs_only = catalog
+            .resolve_folio(&fid("folio:obs:unredacted"))
+            .expect("obs unredacted folio");
+        assert!(obs_only.has_unredacted_read(POLICY_OBS_UNREDACTED_READ));
+        assert!(!obs_only.has_unredacted_read(POLICY_CI_UNREDACTED_READ));
+        assert!(!obs_only.has_unredacted_read(""));
+
+        let sys_only = catalog
+            .resolve_folio(&fid("folio:system:unredacted"))
+            .expect("system unredacted folio");
+        for policy in all_unredacted {
+            assert!(sys_only.has_unredacted_read(policy));
+        }
     }
 }
