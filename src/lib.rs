@@ -44,8 +44,9 @@ pub use role::{
     SUPER_OPERATOR_RENEW_EXTEND_SECS, SUPER_OPERATOR_RENEW_WINDOW_SECS, SUPER_OPERATOR_ROLE_ID,
 };
 pub use session::{
-    evaluate_session, evaluate_session_with_disabled_subsystems, AuthAuthority, Principal,
-    RoleLease, RoleLeases, SessionEvaluation,
+    evaluate_session, evaluate_session_with_disabled_subsystems, has_unredacted_read,
+    AuthAuthority, Principal, RoleLease, RoleLeases, SessionEvaluation,
+    SessionIntrospectionResponse, SessionInvalidationEvent,
 };
 pub use subsystem::{
     canonical_ab_deploy_manifest, canonical_cd_manifest, canonical_ci_manifest,
@@ -53,6 +54,9 @@ pub use subsystem::{
     canonical_platform_manifest, canonical_repository_manifest, canonical_super_operator_folios,
     canonical_system_manifest, FolioId, FolioOrigin, MaintenanceMode, MaintenanceOverride, Policy,
     PolicyFolio, PolicyId, SubsystemId, SubsystemSecurityManifest, SubsystemStatus,
+    POLICY_AB_UNREDACTED_READ, POLICY_CD_UNREDACTED_READ, POLICY_CI_UNREDACTED_READ,
+    POLICY_MR_UNREDACTED_READ, POLICY_OBS_UNREDACTED_READ, POLICY_REG_UNREDACTED_READ,
+    POLICY_SYSTEM_UNREDACTED_READ,
 };
 
 #[cfg(feature = "std")]
